@@ -88,7 +88,7 @@ function parseM3U(text) {
     if (line.startsWith('#EXTINF')) {
       const name = line.split(',').pop().trim();
       const idm   = line.match(/tvg-id="([^"]+)"/i);
-      theLogo     = line.match(/tvg-logo="([^"]+)"/i);
+      const theLogo = line.match(/tvg-logo="([^"]+)"/i); // fixed: declare variable
       const logom = theLogo;
       const grp   = line.match(/group-title="([^"]+)"/i);
       cur = { id: idm ? idm[1] : name, name, logo: logom ? logom[1] : null, group: grp ? grp[1] : null };
@@ -286,7 +286,6 @@ const logoNZUrl     = (id) => `${baseNZ()}/logo/${encodeURIComponent(id)}.png`;
 const A1X_CURATED_PRIMARY = 'https://bit.ly/a1xstream';
 const A1X_CURATED_BACKUP  = 'https://a1xs.vip/a1xstream';
 const A1X_CURATED_DIRECT  = 'https://raw.githubusercontent.com/a1xmedia/m3u/refs/heads/main/a1x.m3u';
-
 
 const A1X_EPG_URL = 'https://bit.ly/a1xepg';
 /* -------------- UK Sports tertiary fallback (legacy) ---------- */
@@ -885,19 +884,53 @@ builder.defineStreamHandler(async ({ type, id }) => {
   const ch = channels.get(cid);
   if (!ch) return { streams: [] };
 
-  if (region === 'SP' && Array.isArray(ch.variants) && ch.variants.length > 0) {
-    const seen = new Set();
-    const streams = [];
-    for (const v of ch.variants) {
-      if (!v?.url || seen.has(v.url)) continue;
-      seen.add(v.url);
-      streams.push({ url: v.url, title: v.label });
+  const isHevc = (name='', url='') => {
+    const s = `${name} ${url}`.toLowerCase();
+    return /\b(uhd|4k|2160p|hevc|h\.?265|main10)\b/.test(s);
+  };
+
+  const makeStream = (url, label = 'Play') => {
+    const isHttp = /^http:\/\//i.test(url);
+    const needsHeaders = region === 'SP'; // curated often need UA/Referer
+    const stream = { url, title: label };
+
+    if (isHttp || needsHeaders) {
+      stream.behaviorHints = { notWebReady: true }; // let Stremio proxy it
+      stream.proxyHeaders = {
+        request: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
+          'Referer': 'https://a1xs.vip/'
+        },
+        response: {}
+      };
     }
-    if (streams.length > 0) return { streams };
+    return stream;
+  };
+
+  // Build candidate list (curated may have multiple variants)
+  let variants = [];
+  if (region === 'SP' && Array.isArray(ch.variants) && ch.variants.length > 0) {
+    variants = ch.variants.map(v => ({ url: v.url, label: v.label || 'Play', hevc: isHevc(v.label, v.url) }));
+  } else if (ch.url) {
+    variants = [{ url: ch.url, label: 'Play', hevc: isHevc(ch.name, ch.url) }];
   }
 
-  return { streams: [{ url: ch.url, title: 'Play' }] };
+  // Deduplicate
+  const seen = new Set();
+  variants = variants.filter(v => v.url && !seen.has(v.url) && seen.add(v.url));
+
+  // Prefer non-HEVC (likely H.264) first, then HEVC/4K last
+  const preferred = variants.filter(v => !v.hevc);
+  const fallback  = variants.filter(v =>  v.hevc);
+  const ordered   = [...preferred, ...fallback];
+
+  if (ordered.length === 0) return { streams: [] };
+
+  // Return multiple quality options (Stremio will show them)
+  return { streams: ordered.map(v => makeStream(v.url, v.label)) };
 });
+
+
 
 /* ----------------------- LANDING PAGE --------------------- */
 const CONFIG_HTML = `<!DOCTYPE html><html lang="en"><head>
@@ -1217,9 +1250,11 @@ app.use((req, res, next) => {
 });
 app.use('/', sdkRouter);
 
-module.exports.handler = serverless(app);
+/* ----------------------- LOCAL MODE ----------------------- */
+// Comment OUT serverless and turn ON local listener for Windows dev
+// module.exports.handler = serverless(app);
 
-//if (require.main === module) {
-//  const PORT = process.env.PORT || 7000;
-//  app.listen(PORT, () => console.log('Listening on', PORT));
-//}
+if (require.main === module) {
+  const PORT = process.env.PORT || 7000;
+  app.listen(PORT, () => console.log('Listening on', PORT));
+}
