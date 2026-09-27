@@ -13,7 +13,7 @@ const fetch = globalThis.fetch
 const app = express();
 
 /* ------------------------- CONFIG ------------------------- */
-const DEFAULT_REGION = 'Brisbane';
+const DEFAULT_REGION = 'Sydney';
 const REGIONS = ['Adelaide','Brisbane','Canberra','Darwin','Hobart','Melbourne','Perth','Sydney'];
 const REGION_TZ = {
   Adelaide: 'Australia/Adelaide', Brisbane: 'Australia/Brisbane', Canberra: 'Australia/Sydney',
